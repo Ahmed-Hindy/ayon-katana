@@ -184,6 +184,8 @@ def main() -> None:
         image_source_path = OUT / "input.exr"
         image_source_path.write_bytes(b"live image source")
         image_source.getParameter("file").setValue(image_source_path.as_posix(), 0.0)
+        # A frame different from globals.inTime exposes expression overrides.
+        still_frame = int(NodegraphAPI.GetCurrentTime()) + 49
         image_entry = create_context.create(
             "io.ayon.creators.katana.image",
             "LiveImage",
@@ -193,7 +195,7 @@ def main() -> None:
                 "review": False,
                 "extension": "exr",
                 "single_frame": True,
-                "frame": render.get_project_frame_range()[0],
+                "frame": still_frame,
                 "output_path": str(OUT / "LiveImage.exr"),
             },
         )
@@ -202,6 +204,9 @@ def main() -> None:
         image_item = publish_instance(publish, "imageLive", image_entry)
         CollectImage().process(image_item)
         ValidateImage().process(image_item)
+        for key in ("frameStart", "frameEnd", "frameStartHandle", "frameEndHandle"):
+            assert image_item.data[key] == still_frame, (key, image_item.data[key])
+        result["checks"].append("ImageWrite preserves the requested still frame")
 
         usd_source = NodegraphAPI.CreateNode(
             "UsdPrimCreate", NodegraphAPI.GetRootNode()

@@ -37,43 +37,6 @@ class FakeLog:
         self.messages.append(("info", message, args))
 
 
-class FakePublishInstance:
-    """Small mapping wrapper returned by a fake publish context."""
-
-    def __init__(self, name: str) -> None:
-        self.name = name
-        self.data = {}
-
-
-class FakeAnatomy:
-    """Restore rootless staging paths produced by AYON Core helpers."""
-
-    @staticmethod
-    def fill_root(path: str) -> str:
-        return path.replace("{root[work]}", "G:/Projects/AYON_PROJECTS")
-
-
-class FakeContext:
-    """Publish context with anatomy and instance creation support."""
-
-    def __init__(self) -> None:
-        self.data = {"anatomy": FakeAnatomy()}
-        self.created_instances = []
-
-    def create_instance(self, name: str) -> FakePublishInstance:
-        instance = FakePublishInstance(name)
-        self.created_instances.append(instance)
-        return instance
-
-
-class FakeSourceInstance:
-    """Source render instance used by local collector tests."""
-
-    def __init__(self, data: dict, context: FakeContext) -> None:
-        self.data = data
-        self.context = context
-
-
 def _install_pyblish(monkeypatch) -> None:
     pyblish_api = types.ModuleType("pyblish.api")
     pyblish_api.CollectorOrder = 1.0
@@ -107,65 +70,6 @@ def _load_module(monkeypatch, module_name: str, relative_path: str):
     return module
 
 
-def _load_local_collector(monkeypatch, calls: dict):
-    _install_pyblish(monkeypatch)
-    plugin_module = types.SimpleNamespace(KatanaInstancePlugin=FakePlugin)
-    _install_ayon_katana(monkeypatch, plugin=plugin_module)
-
-    farm_functions = types.ModuleType("ayon_core.pipeline.farm.pyblish_functions")
-
-    def create_skeleton_instance(instance, families_transfer, instance_transfer):
-        calls["skeleton"] = (instance, families_transfer, instance_transfer)
-        return {
-            "productName": instance.data["productName"],
-            "families": ["render"],
-        }
-
-    def create_instances_for_aov(**kwargs):
-        calls["aov"] = kwargs
-        return [
-            {
-                "productName": "renderMain",
-                "families": ["render", "review"],
-                "representations": [
-                    {
-                        "stagingDir": "{root[work]}/renders/beauty",
-                        "files": ["beauty.1001.exr"],
-                    }
-                ],
-            },
-            {
-                "productName": "renderMain_Z",
-                "families": ["render"],
-                "representations": [
-                    {
-                        "stagingDir": "{root[work]}/renders/depth",
-                        "files": ["depth.1001.exr"],
-                    }
-                ],
-            },
-        ]
-
-    farm_functions.create_skeleton_instance = create_skeleton_instance
-    farm_functions.create_instances_for_aov = create_instances_for_aov
-    ayon_core = types.ModuleType("ayon_core")
-    pipeline_module = types.ModuleType("ayon_core.pipeline")
-    farm_module = types.ModuleType("ayon_core.pipeline.farm")
-    monkeypatch.setitem(sys.modules, "ayon_core", ayon_core)
-    monkeypatch.setitem(sys.modules, "ayon_core.pipeline", pipeline_module)
-    monkeypatch.setitem(sys.modules, "ayon_core.pipeline.farm", farm_module)
-    monkeypatch.setitem(
-        sys.modules,
-        "ayon_core.pipeline.farm.pyblish_functions",
-        farm_functions,
-    )
-    return _load_module(
-        monkeypatch,
-        "ayon_katana.plugins.publish.collect_local_render_instances",
-        "client/ayon_katana/plugins/publish/collect_local_render_instances.py",
-    )
-
-
 def _load_local_extractor(monkeypatch, executable: Path):
     _install_pyblish(monkeypatch)
     core_module = types.ModuleType("ayon_core")
@@ -194,86 +98,6 @@ def _load_local_extractor(monkeypatch, executable: Path):
         "ayon_katana.plugins.publish.extract_local_render",
         "client/ayon_katana/plugins/publish/extract_local_render.py",
     )
-
-
-def test_local_collector_creates_core_aov_instances(monkeypatch) -> None:
-    """Local outputs become integration instances through AYON Core helpers."""
-    calls = {}
-    module = _load_local_collector(monkeypatch, calls)
-    context = FakeContext()
-    source_instance = FakeSourceInstance(
-        {
-            "farm": False,
-            "productName": "renderMain",
-            "expectedFiles": [{"": ["beauty.1001.exr"], "Z": ["depth.1001.exr"]}],
-            "creator_attributes": {"render_target": "local", "review": True},
-            "publish_attributes": {"CollectAssetHandles": {"use_handles": True}},
-        },
-        context,
-    )
-    plugin = module.CollectLocalRenderInstances()
-    plugin.log = FakeLog()
-
-    assert plugin.order < 1.49
-    plugin.process(source_instance)
-
-    assert source_instance.data["integrate"] is False
-    assert len(context.created_instances) == 2
-    assert context.created_instances[0].data["families"] == [
-        "render.local.katana",
-        "review",
-    ]
-    assert context.created_instances[1].data["families"] == ["render.local.katana"]
-    assert (
-        context.created_instances[0].data["representations"][0]["stagingDir"]
-        == "G:/Projects/AYON_PROJECTS/renders/beauty"
-    )
-    assert context.created_instances[0].data["representations"][0]["tags"] == ["review"]
-    assert "tags" not in context.created_instances[1].data["representations"][0]
-    assert calls["aov"]["do_not_add_review"] is True
-    assert calls["aov"]["aov_filter"] == {}
-
-
-def test_local_collector_skips_farm_instances(monkeypatch) -> None:
-    """Farm rendering remains owned by Deadline submission."""
-    calls = {}
-    module = _load_local_collector(monkeypatch, calls)
-    source_instance = FakeSourceInstance(
-        {"farm": True, "productName": "renderMain"},
-        FakeContext(),
-    )
-    plugin = module.CollectLocalRenderInstances()
-    plugin.log = FakeLog()
-
-    plugin.process(source_instance)
-
-    assert calls == {}
-    assert "integrate" not in source_instance.data
-
-
-def test_local_collector_marks_image_outputs_with_image_family(monkeypatch) -> None:
-    """Renderer-independent ImageWrite outputs keep an image integration family."""
-    calls = {}
-    module = _load_local_collector(monkeypatch, calls)
-    context = FakeContext()
-    source_instance = FakeSourceInstance(
-        {
-            "farm": False,
-            "productName": "imageMain",
-            "families": ["image", "katana.image"],
-            "expectedFiles": [{"": ["imageMain.1001.exr"]}],
-            "creator_attributes": {"render_target": "local", "review": False},
-        },
-        context,
-    )
-    plugin = module.CollectLocalRenderInstances()
-    plugin.log = FakeLog()
-
-    plugin.process(source_instance)
-
-    assert source_instance.data["integrate"] is False
-    assert context.created_instances
-    assert context.created_instances[0].data["families"] == ["image.local.katana"]
 
 
 def test_local_extractor_renders_each_frame_and_checks_outputs(

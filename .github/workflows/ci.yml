@@ -36,6 +36,39 @@ jobs:
       - name: Build public documentation
         run: uv run --with-requirements mkdocs_requirements.txt mkdocs build --strict
 
+  core-publishing:
+    name: Local publishing with Core ${{ matrix.core }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - core: "1.9.9"
+            ref: 1272d0ccd2eaa4cc6d9a8b69d9f24d9de1f74716
+          - core: "1.11.1-dev"
+            ref: b9e3945e6479879244555ae89e577e852c9f2f2b
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ynput/ayon-core
+          ref: ${{ matrix.ref }}
+          path: ayon-core
+          sparse-checkout: client/ayon_core
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.11"
+      - name: Install Core runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0
+          uv sync --project ayon-core --frozen --no-install-project
+      - name: Exercise Core naming, frame ranges and representation metadata
+        env:
+          PYTHONPATH: ${{ github.workspace }}/ayon-core/client:${{ github.workspace }}/client
+          QT_QPA_PLATFORM: offscreen
+        run: uv run --project ayon-core --no-sync python tests/core/local_outputs.py -v
+
   addon-package:
     name: AYON addon package (${{ matrix.os }})
     strategy:

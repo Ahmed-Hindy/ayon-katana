@@ -30,7 +30,8 @@ class CollectAssetHandles(
     """
 
     label = "Collect Task Handles"
-    order = pyblish.api.CollectorOrder + 0.499
+    # Core derives local AOV bounds from the cut and handles at +0.430.
+    order = pyblish.api.CollectorOrder + 0.420
     families = ["render", "katana.render"]
     use_asset_handles = True
 

@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pyblish.api
+from ayon_core.pipeline import PublishError
 
-from ayon_katana.api import colorspace, compat, lib, plugin, render
+from ayon_katana.api import colorspace, compat, plugin, render
 from ayon_katana.api.image import (
     expand_image_output_pattern,
     read_image_write_settings,
@@ -55,9 +56,15 @@ class CollectImage(plugin.KatanaInstancePlugin):
             settings["colorspace"],
         )
         effective_colorspace = render_products.layer_data.products[0].colorspace
-        color_data = lib.get_color_management_preferences() or {}
-        if color_data:
-            instance.data["colorspaceConfig"] = color_data["config"]
+        # An explicit ImageWrite space does not require a scene-linear role.
+        config_path = colorspace.get_ocio_config_path()
+        if effective_colorspace and not config_path:
+            raise PublishError(
+                f"ImageWrite {node_name!r} uses {effective_colorspace!r} "
+                "without an OCIO config. Set OCIO to the project config "
+                "before publishing."
+            )
+        instance.data["colorspaceConfig"] = config_path
 
         instance.data.update(
             {
@@ -66,6 +73,10 @@ class CollectImage(plugin.KatanaInstancePlugin):
                 "imageFileFormat": settings["file_format"],
                 "imageOutputColorspace": settings["colorspace"],
                 "imageSingleFrame": settings["single_frame"],
+                "frameStart": frame_start,
+                "frameEnd": frame_end,
+                "handleStart": 0,
+                "handleEnd": 0,
                 "frameStartHandle": frame_start,
                 "frameEndHandle": frame_end,
                 "byFrameStep": frame_step,

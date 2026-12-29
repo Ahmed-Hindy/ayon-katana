@@ -29,6 +29,18 @@ class FakeParameter:
         self.value = value
 
 
+class FrameParameter(FakeParameter):
+    """ImageWrite evaluates globals.inTime until the expression is disabled."""
+
+    expression_enabled = True
+
+    def setExpressionFlag(self, enabled: bool) -> None:
+        self.expression_enabled = enabled
+
+    def getValue(self, time: float):
+        return 1001 if self.expression_enabled else super().getValue(time)
+
+
 class FakePort:
     """Katana port stand-in with connection tracking."""
 
@@ -57,7 +69,7 @@ class FakeImageWriteNode:
             "inputs.in.image.fileFormat": FakeParameter("exr"),
             "inputs.in.image.colorspace": FakeParameter("sRGB"),
             "singleFrame": FakeParameter(0),
-            "frame": FakeParameter(1001),
+            "frame": FrameParameter(1001),
         }
 
     def getName(self) -> str:
@@ -192,6 +204,7 @@ def test_image_api_configures_native_node_and_expands_sequence(monkeypatch) -> N
         frame=1001,
     )
 
+    assert node.getParameter("frame").expression_enabled
     assert image.read_image_write_settings(node) == {
         "output_path": "G:/renders/comp.####.png",
         "file_format": "png",
@@ -206,6 +219,20 @@ def test_image_api_configures_native_node_and_expands_sequence(monkeypatch) -> N
         str(Path("G:/renders/comp.1003.png")),
         str(Path("G:/renders/comp.1005.png")),
     ]
+
+
+def test_single_frame_overrides_timeline_expression(monkeypatch) -> None:
+    """A still must use the creator frame even when the timeline is elsewhere."""
+    image = _load_image_api(monkeypatch)
+    node = FakeImageWriteNode()
+    image.configure_image_write(
+        node,
+        output_path="G:/renders/still.1050.exr",
+        file_format="exr",
+        single_frame=True,
+        frame=1050,
+    )
+    assert image.read_image_write_settings(node)["frame"] == 1050
 
 
 def test_image_api_rejects_mismatched_format_and_ambiguous_sequences(
@@ -457,6 +484,7 @@ def _install_publish_runtime(monkeypatch, node_map, image_module) -> None:
     ayon_core = types.ModuleType("ayon_core")
     pipeline = types.ModuleType("ayon_core.pipeline")
     pipeline.OptionalPyblishPluginMixin = FakeOptionalMixin
+    pipeline.PublishError = RuntimeError
     publish = types.ModuleType("ayon_core.pipeline.publish")
     publish.PublishValidationError = FakeValidationError
     ayon_core.pipeline = pipeline
@@ -478,15 +506,12 @@ def _install_publish_runtime(monkeypatch, node_map, image_module) -> None:
 
     _install_api_package(
         monkeypatch,
-        colorspace=types.SimpleNamespace(ARenderProduct=RenderProducts),
+        colorspace=types.SimpleNamespace(
+            ARenderProduct=RenderProducts,
+            get_ocio_config_path=lambda: "G:/ocio/config.ocio",
+        ),
         compat=types.SimpleNamespace(get_node=node_map.get),
         image=image_module,
-        lib=types.SimpleNamespace(
-            get_color_management_preferences=lambda: {
-                "config": "G:/ocio/config.ocio",
-                "colorspace": "ACEScg",
-            }
-        ),
         plugin=types.SimpleNamespace(KatanaInstancePlugin=FakeInstancePlugin),
         render=types.SimpleNamespace(
             get_project_frame_range=lambda: (1001, 1005),

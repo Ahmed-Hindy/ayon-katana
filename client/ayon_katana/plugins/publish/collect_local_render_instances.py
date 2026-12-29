@@ -18,13 +18,8 @@ class CollectLocalRenderInstances(plugin.KatanaInstancePlugin):
 
     def process(self, instance):
         """Create integration instances from local outputs."""
-        if instance.data.get("farm"):
-            self.log.debug("Katana output is configured for farm processing.")
+        if instance.data["farm"]:
             return
-
-        expected_files = instance.data.get("expectedFiles") or []
-        if not expected_files or not expected_files[0]:
-            raise RuntimeError("Local output has no expected files.")
 
         skeleton = create_skeleton_instance(
             instance,
@@ -41,7 +36,7 @@ class CollectLocalRenderInstances(plugin.KatanaInstancePlugin):
             if key in instance.data:
                 skeleton[key] = instance.data[key]
 
-        review = bool((instance.data.get("creator_attributes") or {}).get("review"))
+        review = instance.data.get("creator_attributes", {}).get("review", False)
         aov_instances = create_instances_for_aov(
             instance=instance,
             skeleton=skeleton,

@@ -37,19 +37,14 @@ class CollectAssetHandles(
 
     def process(self, instance):
         """Apply optional task handles to the render frame range."""
-        if "frameStartHandle" not in instance.data:
-            return
-        if "frameEndHandle" not in instance.data:
-            return
-
         attr_values = self.get_attr_values_from_data(instance.data)
-        use_handles = bool(attr_values.get("use_handles", self.use_asset_handles))
+        use_handles = attr_values.get("use_handles", self.use_asset_handles)
         entity = instance.data.get("taskEntity") or instance.data.get("folderEntity")
         attributes = (entity or {}).get("attrib") or {}
         handle_start = _handle_value(attributes, "handleStart") if use_handles else 0
         handle_end = _handle_value(attributes, "handleEnd") if use_handles else 0
-        frame_start = int(instance.data["frameStartHandle"]) + handle_start
-        frame_end = int(instance.data["frameEndHandle"]) - handle_end
+        frame_start = instance.data["frameStartHandle"] + handle_start
+        frame_end = instance.data["frameEndHandle"] - handle_end
         instance.data.update(
             {
                 "handleStart": handle_start,

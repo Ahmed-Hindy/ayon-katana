@@ -211,6 +211,54 @@ def test_publish_map_includes_forward_active_representations(
     )
     assert not any("disabled.usd" in key for key in mapping)
 
+    second.data["representations"][0]["files"] = "first.usd"
+    with pytest.raises(ValueError, match="Conflicting USD publish destinations"):
+        module.build_publish_path_map(context)
+    second.data["integrate"] = False
+    assert len(module.build_publish_path_map(context)) == 1
+    first.data["representations"][0]["tags"] = ["delete"]
+    assert not module.build_publish_path_map(context)
+    representation = first.data["representations"][0]
+    representation.update(tags=[], files=["a.001.usd", "a.002.usd"])
+    with pytest.raises(ValueError, match="sequence paths"):
+        module.build_publish_path_map(context)
+    representation.update(name="exr", ext="exr", files=["a.001.exr", "a.002.exr"])
+    assert not module.build_publish_path_map(context)
+
+
+@pytest.mark.parametrize("absolute", [False, True])
+def test_unmapped_staging_dependency_is_rejected(monkeypatch, tmp_path, absolute):
+    """An existing layer in temporary staging will disappear after integration."""
+    module = _load_api(monkeypatch)
+    child = tmp_path / "child.usda"
+    child.touch()
+    staged = tmp_path / "main.usda"
+    staged.write_bytes(b"original")
+    FakeLayer(staged.as_posix(), assets=[child.as_posix() if absolute else child.name])
+    with pytest.raises(ValueError, match="Unmapped staged"):
+        module.rewrite_staged_usd_layer(staged, publish_mapping={})
+    assert staged.read_bytes() == b"original"
+
+
+def test_sibling_staging_and_persistent_directory(monkeypatch, tmp_path):
+    """A sibling layer is safe only when its directory survives cleanup."""
+    module = _load_api(monkeypatch)
+    child = tmp_path / "other" / "child.usda"
+    child.parent.mkdir()
+    child.touch()
+    staged = tmp_path / "stage" / "main.usda"
+    staged.parent.mkdir()
+    staged.write_bytes(b"original")
+    FakeLayer(staged.as_posix(), assets=["../other/child.usda"])
+    with pytest.raises(ValueError, match="Unmapped staged"):
+        module.rewrite_staged_usd_layer(
+            staged, publish_mapping={}, temporary_dirs={staged.parent, child.parent}
+        )
+    module.rewrite_staged_usd_layer(
+        staged, publish_mapping={}, temporary_dirs={staged.parent}
+    )
+    assert staged.read_text().strip() == child.as_posix()
+
 
 def test_rewrite_applies_forward_publish_and_texture_remaps(
     monkeypatch,
@@ -304,7 +352,8 @@ def test_existing_absolute_composition_is_preserved(
     module = _load_api(monkeypatch)
     external = tmp_path / "external.usd"
     external.write_bytes(b"external")
-    staged = tmp_path / "look.usda"
+    staged = tmp_path / "staging" / "look.usda"
+    staged.parent.mkdir()
     staged.write_text("original", encoding="utf-8")
     FakeLayer(staged.as_posix(), assets=[external.as_posix()])
 
@@ -386,6 +435,19 @@ def _load_finalizer(monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module, publish_api, resources
+
+
+def test_no_mapping_without_active_usd(monkeypatch):
+    """Unrelated render instances do not need USD template data."""
+    module, *_ = _load_finalizer(monkeypatch)
+    module.build_publish_path_map = lambda _: pytest.fail("unexpected path lookup")
+    context = FakeContext(
+        [
+            FakeInstance("render", {"families": ["render"]}),
+            FakeInstance("usd", {"families": ["katana.usd"], "publish": False}),
+        ]
+    )
+    module.FinalizeUsdPublish().process(context)
 
 
 def test_finalizer_registers_look_resource_transfers(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 import pyblish.api
 from ayon_core.pipeline import AYONPyblishPluginMixin
@@ -25,6 +26,7 @@ class KatanaSubmitDeadline(
     families = ["render", "katana.render", "image", "katana.image"]
     targets = ["local"]
     settings_category = "deadline"
+    katana_farm_submitter = True
 
     def process(self, instance):
         """Submit farm output instances."""
@@ -44,6 +46,11 @@ class KatanaSubmitDeadline(
             end = int(instance.data["frameEndHandle"])
             step = int(instance.data["byFrameStep"])
             job_info.Frames = f"{start}-{end}x{step}"
+
+        # CommandLine supplies only chunk endpoints. A range would silently
+        # fill gaps in a stepped job or an artist's custom frame selection.
+        if not re.fullmatch(r"-?\d+(?:--?\d+(?:x1)?)?", job_info.Frames):
+            job_info.ChunkSize = 1
 
         filename = os.path.basename(context.data["currentFile"])
         families = set(instance.data.get("families") or [])

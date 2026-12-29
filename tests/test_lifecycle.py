@@ -410,6 +410,24 @@ class FakeLifecycleHost:
         return self._has_been_setup
 
 
+def test_batch_host_without_ui_or_import_spec(monkeypatch):
+    """Batch startup and teardown must not try to import Katana.UI4."""
+    module, *_ = _load_lifecycle_module(monkeypatch)
+    katana = types.ModuleType("Katana")
+    del katana.__spec__
+    monkeypatch.setitem(sys.modules, "Katana", katana)
+    lifecycle = module.LifecycleController(object())
+    lifecycle.install()
+    lifecycle.uninstall()
+    window = object()
+    katana.UI4 = types.SimpleNamespace(
+        App=types.SimpleNamespace(
+            MainWindow=types.SimpleNamespace(GetMainWindow=lambda: window)
+        )
+    )
+    assert module._get_main_window() is window
+
+
 def _load_lifecycle_module(monkeypatch):
     """Load lifecycle logic with test doubles instead of Core UI modules."""
     emitted_events: list[str] = []

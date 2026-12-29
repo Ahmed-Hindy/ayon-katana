@@ -63,8 +63,10 @@ class ExtractLocalRender(plugin.KatanaExtractorPlugin):
                 "Katana local output has no collected Render or ImageWrite node."
             )
 
+        previous = {}
         for filepath in expected_files:
             filepath.parent.mkdir(parents=True, exist_ok=True)
+            previous[filepath] = self._file_signature(filepath)
 
         executable = render.get_katana_executable()
         frame_start = int(instance.data["frameStartHandle"])
@@ -111,10 +113,30 @@ class ExtractLocalRender(plugin.KatanaExtractorPlugin):
 
         self._validate_output_files(
             expected_files,
+            previous=previous,
             failure_message=(
                 "Katana local render did not produce all expected output files."
             ),
             logger=self.log,
+        )
+
+    @staticmethod
+    def _file_signature(filepath):
+        """Detect in-place writes and replacements without removing old frames."""
+        try:
+            stat = filepath.stat()
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise PublishError(
+                f"Cannot inspect Katana output {filepath}: {exc}"
+            ) from exc
+        return (
+            stat.st_dev,
+            stat.st_ino,
+            stat.st_size,
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
         )
 
     @classmethod
@@ -123,12 +145,16 @@ class ExtractLocalRender(plugin.KatanaExtractorPlugin):
         filepaths,
         *,
         failure_message: str,
+        previous=None,
         logger=None,
     ) -> None:
         invalid_files = []
         for filepath in filepaths:
             if not filepath.is_file():
                 invalid_files.append((filepath, "missing"))
+                continue
+            if previous and previous.get(filepath) == cls._file_signature(filepath):
+                invalid_files.append((filepath, "unchanged since before rendering"))
                 continue
             try:
                 with filepath.open("rb") as stream:

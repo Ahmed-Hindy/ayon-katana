@@ -13,9 +13,13 @@ log = logging.getLogger("ayon_katana.lifecycle")
 
 def _get_main_window():
     """Return Katana's graphical main window when one is available."""
-    from Katana import UI4
+    import Katana
 
-    return UI4.App.MainWindow.GetMainWindow()
+    # The virtual Katana module has no UI4 or import spec in batch mode.
+    ui = getattr(Katana, "UI4", None)
+    if ui is None:
+        return None
+    return ui.App.MainWindow.GetMainWindow()
 
 
 def _defer_call(callback, delay=0):
@@ -111,7 +115,8 @@ class LifecycleController:
         """Remove the AYON menu owned by this host."""
         self._outdated_content_pending = False
         self._pending_workfile_save = None
-        _uninstall_menu()
+        if _get_main_window() is not None:
+            _uninstall_menu()
 
     def on_startup_complete(self):
         """Open the requested scene, then emit init after native startup."""

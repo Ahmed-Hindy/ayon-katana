@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pyblish.api
 from ayon_core.pipeline.publish import PublishError
@@ -22,20 +23,28 @@ class FinalizeUsdPublish(plugin.KatanaContextPlugin):
 
     def process(self, context) -> None:
         """Finalize active USD instances."""
+        instances = [
+            item
+            for item in context
+            if item.data.get("active", True)
+            and item.data.get("publish", True)
+            and item.data.get("integrate", True)
+            and "katana.usd" in (item.data.get("families") or [])
+        ]
+        if not instances:
+            return
         try:
             publish_mapping = build_publish_path_map(context)
+            temporary_dirs = {
+                Path(item.data["stagingDir"]).resolve()
+                for item in context
+                if item.data.get("stagingDir")
+                and not item.data.get("stagingDir_persistent")
+            }
         except Exception as exc:
             raise PublishError(f"Failed to build USD publish path map: {exc}") from exc
 
-        for instance in context:
-            if not instance.data.get("active", True) or not instance.data.get(
-                "publish", True
-            ):
-                continue
-            families = set(instance.data.get("families") or [])
-            if "katana.usd" not in families:
-                continue
-
+        for instance in instances:
             try:
                 staged_path = get_extracted_usd_layer_path(instance.data)
                 source_stage = get_composed_source_stage(instance.data)
@@ -61,6 +70,7 @@ class FinalizeUsdPublish(plugin.KatanaContextPlugin):
                     publish_mapping=publish_mapping,
                     asset_remap=asset_remap,
                     source_stage=source_stage,
+                    temporary_dirs=temporary_dirs,
                 )
             except Exception as exc:
                 product_name = instance.data.get("productName") or instance.name

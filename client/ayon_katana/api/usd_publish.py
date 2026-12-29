@@ -66,20 +66,29 @@ def get_representation_source_paths(instance: Any, representation: dict) -> list
 
 
 def build_publish_path_map(context: Any) -> dict[str, str]:
-    """Map all active staged representation files to Core-computed publish paths."""
+    """Map integrated composition layers using Core's single-file template."""
     from ayon_core.pipeline.publish.lib import get_instance_expected_output_path
 
     mapping: dict[str, str] = {}
     for instance in context:
-        if not instance.data.get("active", True) or not instance.data.get(
-            "publish", True
+        if not all(
+            instance.data.get(key, True) for key in ("active", "publish", "integrate")
         ):
             continue
         for representation in instance.data.get("representations") or []:
             name = representation.get("name")
-            if not name:
+            if not name or "delete" in (representation.get("tags") or []):
                 continue
             extension = representation.get("ext")
+            if not _is_composition_path(f"layer.{extension or name}"):
+                continue
+            sources = get_representation_source_paths(instance, representation)
+            if not sources:
+                continue
+            if len(sources) != 1:
+                raise ValueError(
+                    f"Cannot infer published USD sequence paths for {name!r}."
+                )
             expected_path = Path(
                 get_instance_expected_output_path(
                     instance,
@@ -87,15 +96,15 @@ def build_publish_path_map(context: Any) -> dict[str, str]:
                     ext=extension,
                 )
             )
-            sources = get_representation_source_paths(instance, representation)
-            if len(sources) == 1:
-                destinations = [expected_path]
-            else:
-                destinations = [
-                    expected_path.parent / Path(source).name for source in sources
-                ]
-            for source, destination in zip(sources, destinations):
-                mapping[_mapping_key(source)] = _usd_path(destination)
+            key = _mapping_key(sources[0])
+            if key in mapping and _mapping_key(mapping[key]) != _mapping_key(
+                expected_path
+            ):
+                raise ValueError(
+                    f"Conflicting USD publish destinations for {sources[0]}: "
+                    f"{mapping[key]} and {expected_path}"
+                )
+            mapping[key] = _usd_path(expected_path)
     return mapping
 
 
@@ -181,6 +190,7 @@ def _rewrite_asset_path(
     publish_mapping: dict[str, str],
     asset_remap: dict[str, str],
     source_anchors: dict[str, set[str]],
+    temporary_dirs: set[Path],
 ) -> str:
     """Return the published path for an authored USD asset value."""
     if not authored:
@@ -211,10 +221,17 @@ def _rewrite_asset_path(
     if not _is_composition_path(authored):
         return authored
 
+    def external_path(path: Path) -> str:
+        """Never leave a composition arc pointing into disposable staging."""
+        resolved_path = path.resolve()
+        if any(resolved_path.is_relative_to(root) for root in temporary_dirs):
+            raise ValueError(f"Unmapped staged USD composition dependency: {authored}")
+        return _merge_format_args(_usd_path(path), authored)
+
     if Path(filesystem_part).is_absolute():
         if not Path(filesystem_part).is_file():
             raise ValueError(f"USD composition dependency does not exist: {authored}")
-        return authored
+        return external_path(Path(filesystem_part))
 
     candidates = source_anchors.get(authored_key, set())
     if len(candidates) > 1:
@@ -228,7 +245,7 @@ def _rewrite_asset_path(
         if mapped:
             return _merge_format_args(mapped, authored)
         if Path(resolved).is_file():
-            return _merge_format_args(_usd_path(resolved), authored)
+            return external_path(Path(resolved))
         raise ValueError(
             "USD composition dependency cannot be resolved on disk: "
             f"{authored} -> {resolved}"
@@ -236,7 +253,7 @@ def _rewrite_asset_path(
 
     staged_resolution = staged_layer_path.parent / filesystem_part
     if staged_resolution.is_file():
-        return _merge_format_args(_usd_path(staged_resolution), authored)
+        return external_path(staged_resolution.resolve())
     raise ValueError(
         f"Unable to resolve relative USD composition dependency: {authored}"
     )
@@ -248,11 +265,14 @@ def rewrite_staged_usd_layer(
     publish_mapping: dict[str, str],
     asset_remap: dict[str, str] | None = None,
     source_stage: Any = None,
+    temporary_dirs: set[Path] | None = None,
 ) -> Path:
     """Rewrite a staged USD layer atomically."""
     from pxr import Sdf, UsdUtils
 
     staged_path = Path(staged_layer_path)
+    if temporary_dirs is None:
+        temporary_dirs = {staged_path.parent.resolve()}
     source_layer = Sdf.Layer.FindOrOpen(_usd_path(staged_path))
     if source_layer is None:
         raise ValueError(f"Failed to open staged USD layer: {staged_path}")
@@ -269,6 +289,7 @@ def rewrite_staged_usd_layer(
             publish_mapping=publish_mapping,
             asset_remap=asset_remap or {},
             source_anchors=source_anchors,
+            temporary_dirs=temporary_dirs,
         )
 
     UsdUtils.ModifyAssetPaths(copied_layer, rewrite)

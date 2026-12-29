@@ -151,6 +151,19 @@ def test_local_extractor_renders_each_frame_and_checks_outputs(
     assert f"--render-node={instance.data['render_node']}" in command
     assert all(path.stat().st_size > 0 for path in expected_files)
 
+    # The next successful batch only refreshes the first frame.
+    def partial_render(*args, **kwargs):
+        expected_files[0].write_bytes(b"fresh render")
+        return types.SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(module.subprocess, "run", partial_render)
+    with pytest.raises(FakePublishError) as caught:
+        plugin.process(instance)
+    assert "unchanged" in caught.value.detail
+    assert "beauty.1002" in caught.value.detail
+    assert "beauty.1001" not in caught.value.detail
+    assert expected_files[1].read_bytes() == b"render"
+
 
 def test_existing_frame_extractor_validates_multi_aov_without_rendering(
     monkeypatch,

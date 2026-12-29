@@ -8,7 +8,7 @@ import pyblish.api
 from ayon_core.pipeline.publish import PublishError
 from Katana import KatanaFile
 
-from ayon_katana.api import compat, plugin
+from ayon_katana.api import instances, plugin
 
 
 class ExtractNodegraph(plugin.KatanaExtractorPlugin):
@@ -20,12 +20,10 @@ class ExtractNodegraph(plugin.KatanaExtractorPlugin):
 
     def process(self, instance) -> None:
         """Stage one selected Group without saving the active workfile."""
-        source_name = instance.data.get("nodegraph_node")
-        source_node = compat.get_node(source_name) if source_name else None
-        if source_node is None:
-            raise PublishError(
-                f"Katana node graph source does not exist: {source_name!r}"
-            )
+        try:
+            source_node = instances.resolve_nodegraph_source(instance.data)
+        except ValueError as exc:
+            raise PublishError(str(exc)) from exc
 
         product_name = instance.data.get("productName") or source_node.getName()
         filename = f"{product_name}.katana"

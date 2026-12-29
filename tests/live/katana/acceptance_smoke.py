@@ -445,6 +445,8 @@ def main() -> None:
         exercise_workfile_builder_and_inventory(result)
         exercise_builder_trigger(result)
         exercise_deadline_metadata(result)
+        safety = runpy.run_path(str(ROOT / "tests/live/katana/scene_safety.py"))
+        safety["exercise_scene_safety"](host, OUT, result)
 
         result["observations"]["renderers"] = render.get_registered_renderers()
         result["coverage_gaps"].extend(

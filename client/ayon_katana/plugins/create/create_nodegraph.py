@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 from ayon_core.pipeline import CreatorError
 
-from ayon_katana.api import compat, containers, plugin
+from ayon_katana.api import compat, containers, instances, plugin
 
 
 class CreateNodegraph(plugin.KatanaCreator):
@@ -42,6 +43,8 @@ class CreateNodegraph(plugin.KatanaCreator):
                 "The selected Group is an outer AYON container and cannot be "
                 "published as a node graph source."
             )
+        if containers.is_managed(selected_node):
+            raise CreatorError("Select a Group outside the loader-managed graph.")
         return selected_node
 
     def create(
@@ -52,16 +55,25 @@ class CreateNodegraph(plugin.KatanaCreator):
     ):
         """Create an AYON instance referencing one selected Group."""
         selected_group = self._selected_group()
+        source_id = instances.get_source_id(selected_group)
+        instance_data["nodegraph_source_id"] = source_id or str(uuid4())
         instance_data["nodegraph_node"] = selected_group.getName()
         families = instance_data.setdefault("families", [])
         if "nodegraph" not in families:
             families.append("nodegraph")
 
-        return super().create(
+        created = super().create(
             product_name,
             instance_data,
             pre_create_data,
         )
+        if not source_id:
+            try:
+                instances.set_source_id(selected_group, created["nodegraph_source_id"])
+            except Exception as exc:
+                self.remove_instances([created])
+                raise CreatorError(str(exc)) from exc
+        return created
 
 
 class CreateRenderSetup(CreateNodegraph):

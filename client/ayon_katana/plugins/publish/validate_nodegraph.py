@@ -6,7 +6,7 @@ import pyblish.api
 from ayon_core.pipeline import OptionalPyblishPluginMixin
 from ayon_core.pipeline.publish import PublishValidationError
 
-from ayon_katana.api import compat, containers, plugin
+from ayon_katana.api import compat, containers, instances, plugin
 
 
 class ValidateNodegraph(
@@ -25,18 +25,13 @@ class ValidateNodegraph(
         if not self.is_active(instance.data):
             return
 
-        source_name = instance.data.get("nodegraph_node")
-        if not source_name:
+        try:
+            source_node = instances.resolve_nodegraph_source(instance.data)
+        except ValueError as exc:
             raise PublishValidationError(
-                "Node graph instance has no selected Group identifier.",
+                str(exc),
                 title="Node graph source missing",
-            )
-        source_node = compat.get_node(source_name)
-        if source_node is None:
-            raise PublishValidationError(
-                f"Node graph source no longer exists: {source_name}",
-                title="Node graph source missing",
-            )
+            ) from exc
         if source_node.getType() != "Group":
             raise PublishValidationError(
                 "Node graph source must remain a Group node.",

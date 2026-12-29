@@ -102,7 +102,6 @@ def main() -> None:
             camera=settings.camera,
             frame_start=frame,
             frame_end=frame,
-            frame_step=1,
             resolution=settings.resolution_name,
         )
         workio.save_workfile(str(scene_path))

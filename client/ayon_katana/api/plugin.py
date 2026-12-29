@@ -38,11 +38,18 @@ class KatanaCreatorBase:
         """
         if shared_data.get("katana_cached_instances") is None:
             cache = defaultdict(list)
+            owners = defaultdict(list)
             for node, instance_data in instances.iter_instances():
                 creator_identifier = instance_data.get("creator_identifier")
                 if creator_identifier:
                     cache[creator_identifier].append((node, instance_data))
+                    instance_id = instance_data.get("instance_id")
+                    if instance_id:
+                        owners[instance_id].append(node.getName())
             shared_data["katana_cached_instances"] = cache
+            shared_data["katana_duplicate_ids"] = {
+                key: names for key, names in owners.items() if len(names) > 1
+            }
 
         return shared_data
 
@@ -127,13 +134,26 @@ class KatanaCreator(Creator, KatanaCreatorBase):
         """Collect persisted node-backed instances into the create context."""
         self.cache_instance_data(self.collection_shared_data)
         cached_instances = self.collection_shared_data["katana_cached_instances"]
+        duplicates = self.collection_shared_data["katana_duplicate_ids"]
+        conflicts = {}
         for node, data in cached_instances.get(self.identifier, []):
+            instance_id = data.get("instance_id")
+            if instance_id in duplicates:
+                conflicts[instance_id] = duplicates[instance_id]
+                continue
             instance_data = dict(self.prepare_collected_instance_data(data))
             instance_data["instance_node"] = node.getName()
             created_instance = CreatedInstance.from_existing(instance_data, self)
             self.apply_staging_dir(created_instance)
             created_instance.transient_data["node"] = node
             self._add_instance_to_context(created_instance)
+        if conflicts:
+            names = "; ".join(", ".join(nodes) for nodes in conflicts.values())
+            raise CreatorError(
+                f"Duplicate AYON instance IDs on Katana nodes: {names}. "
+                "Undo the copy or remove the duplicate instance nodes and "
+                "create new instances in Publisher."
+            )
 
     def prepare_collected_instance_data(self, instance_data):
         """Prepare persisted data before wrapping it in ``CreatedInstance``.
@@ -170,13 +190,19 @@ class KatanaCreator(Creator, KatanaCreatorBase):
         for created_inst in instances:
             instance_node = created_inst.transient_data.get("node")
             if instance_node is not None:
-                try:
-                    instance_node.delete()
-                except Exception:
-                    self.log.warning(
-                        "Failed to delete Katana instance node.",
-                        exc_info=True,
-                    )
+                name = instance_node.getName()
+                if NodegraphAPI.GetNode(name) is instance_node:
+                    try:
+                        deleted = instance_node.delete()
+                    except Exception as exc:
+                        raise CreatorError(
+                            f"Could not delete Katana instance {name!r}: {exc}"
+                        ) from exc
+                    if deleted is False or NodegraphAPI.GetNode(name) is instance_node:
+                        raise CreatorError(
+                            f"Katana did not delete instance {name!r}. "
+                            "Check the node lock and try again."
+                        )
             self._remove_instance_from_context(created_inst)
 
 

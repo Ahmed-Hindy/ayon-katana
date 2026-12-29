@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pyblish.api
 
-from ayon_katana.api import compat, containers, plugin
+from ayon_katana.api import compat, containers, instances, plugin
 
 
 class CollectNodegraph(plugin.KatanaInstancePlugin):
@@ -16,12 +16,12 @@ class CollectNodegraph(plugin.KatanaInstancePlugin):
 
     def process(self, instance):
         """Collect node graph source data from its creator instance."""
-        node_name = instance.data.get("nodegraph_node")
-        if not node_name:
+        try:
+            node = instances.resolve_nodegraph_source(instance.data)
+        except ValueError:
+            # Keep the original name for the validator's error message.
             return
-        node = compat.get_node(node_name)
-        if node is not None:
-            instance.data["nodegraph_node"] = node.getName()
+        instance.data["nodegraph_node"] = node.getName()
 
 
 class CollectNodegraphDependencies(plugin.KatanaInstancePlugin):
@@ -33,9 +33,9 @@ class CollectNodegraphDependencies(plugin.KatanaInstancePlugin):
 
     def process(self, instance):
         """Collect representation dependencies from nested containers."""
-        node_name = instance.data.get("nodegraph_node")
-        source_node = compat.get_node(node_name) if node_name else None
-        if source_node is None:
+        try:
+            source_node = instances.resolve_nodegraph_source(instance.data)
+        except ValueError:
             return
 
         representation_ids = {

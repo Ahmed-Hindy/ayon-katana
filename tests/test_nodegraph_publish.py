@@ -26,6 +26,7 @@ class FakeNode:
         parent=None,
     ) -> None:
         self.name = name
+        self.source_id = name
         self.node_type = node_type
         self.output = output
         self.parent = parent
@@ -165,6 +166,7 @@ def _install_publish_runtime(monkeypatch, api_modules: dict[str, object]) -> Non
 
     ayon_core = types.ModuleType("ayon_core")
     pipeline_module = types.ModuleType("ayon_core.pipeline")
+    pipeline_module.AYON_INSTANCE_ID = "ayon.instance"
     pipeline_module.OptionalPyblishPluginMixin = FakeOptionalPyblishPluginMixin
     pipeline_module.publish = types.SimpleNamespace(Extractor=FakeExtractor)
     publish_module = types.ModuleType("ayon_core.pipeline.publish")
@@ -174,7 +176,17 @@ def _install_publish_runtime(monkeypatch, api_modules: dict[str, object]) -> Non
     monkeypatch.setitem(sys.modules, "ayon_core", ayon_core)
     monkeypatch.setitem(sys.modules, "ayon_core.pipeline", pipeline_module)
     monkeypatch.setitem(sys.modules, "ayon_core.pipeline.publish", publish_module)
+    api_modules["lib"] = types.SimpleNamespace(
+        get_string_parameter=lambda node, key: node.source_id
+    )
+    containers = api_modules.setdefault("containers", types.SimpleNamespace())
+    containers.is_managed = lambda node: getattr(node, "managed", False)
     _install_ayon_katana_api(monkeypatch, api_modules)
+    _load_module(
+        monkeypatch,
+        "ayon_katana.api.instances",
+        ROOT / "client/ayon_katana/api/instances.py",
+    )
 
 
 def _load_creator(monkeypatch, selected_nodes, outer_container=None):
@@ -188,11 +200,16 @@ def _load_creator(monkeypatch, selected_nodes, outer_container=None):
 
     compat = types.SimpleNamespace(get_selected_nodes=lambda: list(selected_nodes))
     containers = types.SimpleNamespace(
-        parse_container=lambda node: {"node": node} if node is outer_container else None
+        is_managed=lambda node: False,
+        parse_container=lambda node: (
+            {"node": node} if node is outer_container else None
+        ),
     )
     imprinted = []
     instances = types.SimpleNamespace(
-        imprint=lambda node, data: imprinted.append((node, dict(data)))
+        get_source_id=lambda node: node.source_id,
+        set_source_id=lambda node, value: setattr(node, "source_id", value),
+        imprint=lambda node, data: imprinted.append((node, dict(data))),
     )
     plugin = types.SimpleNamespace(KatanaCreator=FakeKatanaCreator)
     _install_ayon_katana_api(
@@ -247,6 +264,7 @@ def test_creator_persists_selected_group_name_and_separate_instance(
     created = creator.create("nodegraphMain", {"families": []}, {})
 
     assert created["nodegraph_node"] == "PublishedGroup"
+    assert created["nodegraph_source_id"] == source_group.source_id
     assert created["instance_node"] == "nodegraphMainInstance"
     assert "nodegraph" in created["families"]
 
@@ -278,6 +296,7 @@ def _load_validator(monkeypatch, node_map, outer_container=None):
         {
             "compat": types.SimpleNamespace(
                 get_node=node_map.get,
+                get_groups=node_map.values,
                 get_output_ports=lambda node: node.getOutputPorts(),
                 is_descendant=is_descendant,
             ),
@@ -319,7 +338,7 @@ def test_validator_rejects_missing_wrong_and_outputless_sources(
     node_map = {} if source is None else {source.getName(): source}
     validator = _load_validator(monkeypatch, node_map)
     instance = types.SimpleNamespace(
-        data={"nodegraph_node": "Deleted" if source is None else source.getName()}
+        data={"nodegraph_source_id": "Deleted" if source is None else source.source_id}
     )
     if instance_name:
         instance.data["instance_node"] = instance_name
@@ -338,7 +357,7 @@ def test_validator_does_not_coerce_node_identifiers(monkeypatch) -> None:
             return source.getName()
 
     instance = types.SimpleNamespace(data={"nodegraph_node": StringLikeIdentifier()})
-    with pytest.raises(FakePublishValidationError, match="no longer exists"):
+    with pytest.raises(FakePublishValidationError, match="no persistent source ID"):
         validator.ValidateNodegraph().process(instance)
 
 
@@ -352,7 +371,9 @@ def test_validator_rejects_outer_container_and_recursive_instance(monkeypatch) -
     )
     with pytest.raises(FakePublishValidationError, match="outer AYON container"):
         validator.ValidateNodegraph().process(
-            types.SimpleNamespace(data={"nodegraph_node": outer_container.getName()})
+            types.SimpleNamespace(
+                data={"nodegraph_source_id": outer_container.source_id}
+            )
         )
 
     source_group = FakeNode("PublishedGroup")
@@ -365,7 +386,7 @@ def test_validator_rejects_outer_container_and_recursive_instance(monkeypatch) -
         validator.ValidateNodegraph().process(
             types.SimpleNamespace(
                 data={
-                    "nodegraph_node": source_group.getName(),
+                    "nodegraph_source_id": source_group.source_id,
                     "instance_node": instance_node.getName(),
                 }
             )
@@ -403,7 +424,7 @@ def test_dependency_collector_records_only_containers_inside_source(
         monkeypatch,
         {
             "compat": types.SimpleNamespace(
-                get_node={source_group.getName(): source_group}.get,
+                get_groups=lambda: [source_group],
                 is_descendant=is_descendant,
             ),
             "containers": types.SimpleNamespace(
@@ -428,7 +449,9 @@ def test_dependency_collector_records_only_containers_inside_source(
         / "publish"
         / "collect_nodegraph.py",
     )
-    instance = types.SimpleNamespace(data={"nodegraph_node": source_group.getName()})
+    instance = types.SimpleNamespace(
+        data={"nodegraph_source_id": source_group.source_id}
+    )
 
     collector.CollectNodegraphDependencies().process(instance)
 
@@ -454,9 +477,7 @@ def test_extractor_uses_selected_group_export_and_one_katana_representation(
     _install_publish_runtime(
         monkeypatch,
         {
-            "compat": types.SimpleNamespace(
-                get_node={source_group.getName(): source_group}.get
-            ),
+            "compat": types.SimpleNamespace(get_groups=lambda: [source_group]),
             "plugin": types.SimpleNamespace(KatanaExtractorPlugin=FakeExtractor),
         },
     )
@@ -471,7 +492,10 @@ def test_extractor_uses_selected_group_export_and_one_katana_representation(
         / "extract_nodegraph.py",
     )
     instance = types.SimpleNamespace(
-        data={"nodegraph_node": source_group.getName(), "productName": "nodegraphMain"}
+        data={
+            "nodegraph_source_id": source_group.source_id,
+            "productName": "nodegraphMain",
+        }
     )
     extractor = extractor_module.ExtractNodegraph()
     extractor.staging_dir = lambda _instance: str(tmp_path)
@@ -521,3 +545,27 @@ def test_server_settings_register_nodegraph_creator_and_publish_plugins() -> Non
         "optional": False,
         "active": True,
     }
+
+
+def test_source_id_survives_rename_and_rejects_copied_or_missing_group(monkeypatch):
+    """An old name or managed import cannot replace an artist-owned source."""
+    source = FakeNode("Original")
+    source.name = "Renamed"
+    replacement = FakeNode("Original")
+    replacement.source_id = "unrelated"
+    copy = FakeNode("Copy")
+    copy.source_id = source.source_id
+    copy.managed = True
+    nodes = {n.name: n for n in (source, replacement, copy)}
+    validator = _load_validator(monkeypatch, nodes)
+    item = types.SimpleNamespace(
+        data={"nodegraph_node": "Original", "nodegraph_source_id": source.source_id}
+    )
+    assert validator.instances.resolve_nodegraph_source(item.data) is source
+    copy.managed = False
+    with pytest.raises(FakePublishValidationError, match="Renamed, Copy"):
+        validator.ValidateNodegraph().process(item)
+    copy.managed = True
+    del nodes[source.name]
+    with pytest.raises(FakePublishValidationError, match="no longer exists"):
+        validator.ValidateNodegraph().process(item)

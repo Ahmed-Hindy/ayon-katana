@@ -253,15 +253,6 @@ def get_project_frame_step() -> int:
     return int(step)
 
 
-def set_project_frame_step(frame_step: int) -> None:
-    """Set Katana's native project timeline increment for a new render graph."""
-    root_node = NodegraphAPI.GetRootNode()
-    parameter = root_node.getParameter("timeIncrement")
-    if parameter is None:
-        raise RuntimeError("Katana project timeline has no timeIncrement parameter.")
-    parameter.setValue(int(frame_step), _TIME)
-
-
 def get_render_frame_range(render_node) -> RenderFrameRange:
     """Return the active native Render range and project frame increment.
 
@@ -576,7 +567,6 @@ def update_render_graph(
     camera: str,
     frame_start: int,
     frame_end: int,
-    frame_step: int,
     resolution: str = "",
 ):
     """Synchronize persisted creator data into native Katana render nodes.
@@ -592,7 +582,6 @@ def update_render_graph(
         camera: Optional scenegraph camera path.
         frame_start: First frame.
         frame_end: Last frame.
-        frame_step: Native Katana project timeline increment.
         resolution: Optional named Katana resolution preset.
 
     Returns:
@@ -623,7 +612,6 @@ def update_render_graph(
     render_node.getParameter("farmSettings.activeFrameRange.end").setValue(
         frame_end, _TIME
     )
-    set_project_frame_step(frame_step)
     set_output_path(instance_node, output_path)
     return render_node
 
@@ -639,7 +627,6 @@ def create_render_graph(
     camera: str,
     frame_start: int,
     frame_end: int,
-    frame_step: int,
     resolution: str = "",
 ):
     """Create the native Katana nodes owned by a render instance.
@@ -655,7 +642,6 @@ def create_render_graph(
         camera: Optional scenegraph camera path.
         frame_start: First frame.
         frame_end: Last frame.
-        frame_step: Native Katana project timeline increment.
         resolution: Optional named Katana resolution preset.
 
     Returns:
@@ -688,7 +674,6 @@ def create_render_graph(
         camera=camera,
         frame_start=frame_start,
         frame_end=frame_end,
-        frame_step=frame_step,
         resolution=resolution,
     )
 

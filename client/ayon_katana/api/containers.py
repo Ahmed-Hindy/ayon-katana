@@ -243,6 +243,16 @@ def get_user_group(container_node):
     return find_node_by_role(container_node, _USER_ROLE)
 
 
+def is_managed(node) -> bool:
+    """Return whether the node belongs to a loader-owned subtree."""
+    while node is not None:
+        role = lib.get_string_parameter(node, _NODE_ROLE_PARAMETER)
+        if role in {_MANAGED_ROLE, _INACTIVE_ROLE}:
+            return True
+        node = node.getParent()
+    return False
+
+
 def set_managed_node_role(node, role: str) -> None:
     """Assign a loader-specific role to a managed child node."""
     _set_node_role(node, role)

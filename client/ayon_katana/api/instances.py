@@ -7,9 +7,47 @@ from typing import Any, Optional
 
 from ayon_core.pipeline import AYON_INSTANCE_ID
 
-from . import compat, lib
+from . import compat, containers, lib
 
 _INSTANCE_PARAMETER = "user.ayon.instance.data"
+_SOURCE_ID_PARAMETER = "user.ayon.nodegraphSourceId"
+
+
+def get_source_id(node) -> Optional[str]:
+    """Read the persistent identity of a node graph source Group."""
+    return lib.get_string_parameter(node, _SOURCE_ID_PARAMETER)
+
+
+def set_source_id(node, source_id: str) -> None:
+    """Bind a new source Group without using its mutable Katana name."""
+    lib.set_string_parameter(node, _SOURCE_ID_PARAMETER, source_id)
+    if get_source_id(node) != source_id:
+        raise RuntimeError(f"Could not mark Katana source {node.getName()!r}.")
+
+
+def resolve_nodegraph_source(data):
+    """Resolve exactly one artist-owned Group, even after a rename or reload."""
+    source_id = data.get("nodegraph_source_id")
+    name = data.get("nodegraph_node")
+    if not source_id:
+        raise ValueError(
+            f"Node graph {name!r} has no persistent source ID. "
+            "Select the intended Group and recreate the publish instance."
+        )
+    matches = [
+        node
+        for node in compat.get_groups()
+        if get_source_id(node) == source_id and not containers.is_managed(node)
+    ]
+    if not matches:
+        raise ValueError(f"Node graph source no longer exists: {name!r}.")
+    if len(matches) > 1:
+        names = ", ".join(node.getName() for node in matches)
+        raise ValueError(
+            f"Multiple Groups share a node graph source ID: {names}. "
+            "Undo the copy or clear user.ayon.nodegraphSourceId on the copy."
+        )
+    return matches[0]
 
 
 def imprint(node, data: dict[str, Any]) -> None:
@@ -56,5 +94,5 @@ def iter_instances() -> Iterator[tuple[Any, dict[str, Any]]]:
     """Yield Katana nodes carrying AYON creator instance data."""
     for node in iter_nodes():
         data = read(node)
-        if data is not None:
+        if data is not None and not containers.is_managed(node):
             yield node, data

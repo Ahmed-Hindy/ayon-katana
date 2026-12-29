@@ -258,6 +258,7 @@ def test_creator_exposes_render_target_and_publish_owned_handles(monkeypatch) ->
     assert "render_target" in instance_keys
     assert "use_handles" in pre_create_keys
     assert "use_handles" not in instance_keys
+    assert "frame_step" not in pre_create_keys | instance_keys
 
 
 def test_created_render_instances_default_to_farm(monkeypatch) -> None:
@@ -428,6 +429,7 @@ def test_creator_expands_cut_range_with_task_handles(monkeypatch) -> None:
 
     assert graph_arguments["frame_start"] == 993
     assert graph_arguments["frame_end"] == 1058
+    assert "frame_step" not in graph_arguments
 
 
 def test_creator_preserves_valid_zero_frame_defaults(monkeypatch) -> None:

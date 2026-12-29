@@ -33,6 +33,16 @@ features that map to supported Katana workflows.
 - Local rendering is synchronous and blocks Publisher until Katana batch exits.
 - Render paths are validated but not repaired automatically.
 - Node graph publishing is limited to one selected `Group` with an output.
+- Node Graph and Render Setup identify their source by a persistent
+  `user.ayon.nodegraphSourceId` on the Group. For older name-only instances,
+  remove the publish marker, select the intended Group and recreate the
+  instance. This prevents a different Group with a reused name from publishing.
+- Copying a publish marker also copies its instance ID. Undo the copy or
+  remove the duplicate marker and create a new instance in Publisher.
+  Instances in loader-managed content are excluded. Instances in the
+  artist-owned `USER` group remain discoverable.
+- Render and sequence ImageWrite outputs share the Katana timeline increment.
+  Change the step on the timeline when all outputs should use the new value.
 - USD Look publishing collects supported local external resources into the
   published resource directory and remaps authored asset paths, including UDIM
   texture sets. Remote URIs, missing or ambiguously anchored resources, and

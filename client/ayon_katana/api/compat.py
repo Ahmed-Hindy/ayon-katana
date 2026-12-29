@@ -37,6 +37,11 @@ def get_node(node_name: str):
     return NodegraphAPI.GetNode(node_name)
 
 
+def get_groups():
+    """Return all native Groups, including those nested inside other Groups."""
+    return NodegraphAPI.GetAllNodesByType("Group")
+
+
 def import_katana_file(
     filepath: str,
     parent_node=None,

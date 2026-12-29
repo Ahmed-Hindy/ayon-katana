@@ -30,7 +30,6 @@ class _RenderCreateSpec:
         "camera",
         "frame_start",
         "frame_end",
-        "frame_step",
         "resolution",
     )
 
@@ -49,7 +48,6 @@ class _RenderCreateSpec:
         camera: str,
         frame_start: int,
         frame_end: int,
-        frame_step: int,
         resolution: str,
     ) -> None:
         self.render_target = render_target
@@ -64,7 +62,6 @@ class _RenderCreateSpec:
         self.camera = camera
         self.frame_start = frame_start
         self.frame_end = frame_end
-        self.frame_step = frame_step
         self.resolution = resolution
 
 
@@ -173,7 +170,6 @@ class CreateRender(plugin.KatanaCreator):
         frame_start_default, frame_end_default = self._current_frame_range()
         frame_start = int(pre_create_data.get("frame_start", frame_start_default))
         frame_end = int(pre_create_data.get("frame_end", frame_end_default))
-        frame_step = int(pre_create_data.get("frame_step", 1))
         extension = pre_create_data.get("extension") or self.default_extension
         output_path = pre_create_data.get("output_path") or self._default_output_path(
             product_name,
@@ -204,7 +200,6 @@ class CreateRender(plugin.KatanaCreator):
             camera=pre_create_data.get("camera") or self.default_camera,
             frame_start=frame_start - handle_start,
             frame_end=frame_end + handle_end,
-            frame_step=frame_step,
             resolution=pre_create_data.get("resolution") or "",
         )
 
@@ -268,7 +263,6 @@ class CreateRender(plugin.KatanaCreator):
                 camera=spec.camera,
                 frame_start=spec.frame_start,
                 frame_end=spec.frame_end,
-                frame_step=spec.frame_step,
                 resolution=spec.resolution,
             )
             created_instance["instance_node"] = instance_node.getName()
@@ -378,13 +372,6 @@ class CreateRender(plugin.KatanaCreator):
                 "frame_end",
                 label="Frame end",
                 default=frame_end,
-                decimals=0,
-            ),
-            NumberDef(
-                "frame_step",
-                label="Frame step",
-                default=1,
-                minimum=1,
                 decimals=0,
             ),
         ]

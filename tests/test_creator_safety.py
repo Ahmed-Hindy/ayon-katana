@@ -52,6 +52,10 @@ class FakeNodegraphAPI:
         """Create one child node."""
         return FakeNode(parent)
 
+    def GetNode(self, name):
+        """Find a live root child by name."""
+        return next((n for n in self.root.children if n.getName() == name), None)
+
 
 class FakeCreatedInstance(dict):
     """Small Core CreatedInstance substitute."""
@@ -134,6 +138,10 @@ def _load_plugin_module(monkeypatch: pytest.MonkeyPatch):
     api_module.__path__ = []
     instances_module = types.ModuleType("ayon_katana.api.instances")
     instances_module.iter_instances = lambda: []
+    instances_module.get_source_id = lambda node: getattr(node, "source_id", None)
+    instances_module.set_source_id = lambda node, value: setattr(
+        node, "source_id", value
+    )
     instances_module.imprint = lambda *_args: (_ for _ in ()).throw(
         RuntimeError("imprint failed")
     )
@@ -284,10 +292,69 @@ def test_nodegraph_creation_uses_one_transaction_and_retains_source(
             creator.create("nodegraphMain", {}, {})
         assert creator.context_instances == []
         assert graph.root.children == [source]
+        assert not hasattr(source, "source_id")
     else:
         created = creator.create("nodegraphMain", {}, {})
         assert creator.context_instances == [created]
+        assert source.source_id == created["nodegraph_source_id"]
     assert len(imprinted) == 1
     assert imprinted[0][1]["instance_node"] == "nodegraphMain"
     assert imprinted[0][1]["nodegraph_node"] == "ArtistSource"
     assert source.deleted is False
+
+
+@pytest.mark.parametrize("failure", ["false", "raises", "no-op"])
+def test_failed_delete_keeps_publisher_entry(monkeypatch, failure):
+    """A live node must stay registered if Katana does not delete it."""
+    module, graph = _load_plugin_module(monkeypatch)
+    creator = object.__new__(module.KatanaCreator)
+    creator.product_base_type = "test"
+    creator.context_instances = []
+    monkeypatch.setattr(module.instances, "imprint", lambda *_: None)
+    created = creator.create("lockedMain", {}, {})
+    node = created.transient_data["node"]
+
+    def refuse():
+        if failure == "raises":
+            raise RuntimeError("locked")
+        return failure == "no-op"
+
+    with monkeypatch.context() as patch:
+        patch.setattr(node, "delete", refuse)
+        with pytest.raises(module.CreatorError, match="lockedMain"):
+            creator.remove_instances([created])
+    assert creator.context_instances == [created]
+    assert graph.GetNode("lockedMain") is node
+    creator.remove_instances([created])
+    assert not creator.context_instances
+    assert node.deleted
+
+
+def test_duplicate_ids_report_both_nodes_without_mutating_scene(monkeypatch):
+    """Reject both ambiguous owners while keeping unrelated products available."""
+    module, graph = _load_plugin_module(monkeypatch)
+    creator = object.__new__(module.KatanaCreator)
+    creator.product_base_type = "image"
+    creator.identifier = "test.creator"
+    creator.context_instances = []
+    creator.collection_shared_data = {}
+    stored = []
+    for name, uid in (("Original", "one"), ("Copy", "one"), ("Other", "two")):
+        node = graph.CreateNode("ImageWrite", graph.root)
+        node.setName(name)
+        stored.append(
+            (
+                node,
+                dict(
+                    creator_identifier=creator.identifier,
+                    instance_id=uid,
+                    productType="image",
+                    productName=name,
+                ),
+            )
+        )
+    monkeypatch.setattr(module.instances, "iter_instances", lambda: stored)
+    with pytest.raises(module.CreatorError, match="Original, Copy"):
+        creator.collect_instances()
+    assert [item["instance_node"] for item in creator.context_instances] == ["Other"]
+    assert [data["instance_id"] for _, data in stored] == ["one", "one", "two"]

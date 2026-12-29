@@ -32,6 +32,13 @@ features that map to supported Katana workflows.
 
 - Local rendering is synchronous and blocks Publisher until Katana batch exits.
 - Render paths are validated but not repaired automatically.
+- Existing-frame publishing checks for missing and empty files during
+  validation and decodes them during extraction. Local rendering rejects
+  unchanged files using file identity, size and timestamps. Filesystems that
+  preserve all of this metadata can make a rewrite look unchanged.
+- USD composition layers in temporary staging need their own published
+  representation or an explicit path remap. The automatic mapping supports
+  single layers. It cannot predict renamed layer sequences.
 - Node graph publishing is limited to one selected `Group` with an output.
 - USD Look publishing collects supported local external resources into the
   published resource directory and remaps authored asset paths, including UDIM
@@ -46,6 +53,11 @@ features that map to supported Katana workflows.
   untested.
 
 ## Renderer and farm scope
+
+- Farm publishing requires an active submitter for the current output and
+  publish target. Studio submitters can declare `katana_farm_submitter = True`.
+  The Deadline CommandLine submitter uses one frame per task for stepped or
+  disjoint frame selections because Katana receives only the task endpoints.
 
 - Only Renderman and 3Delight have been tested. I don't think Arnold needs its own testing mechanism.
 - RenderMan and 3Delight were tested on Windows only with Katana 9.0v1.

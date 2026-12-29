@@ -164,6 +164,7 @@ def test_job_info_uses_commandline_and_render_instance_frame_range(
     assert result is job_info
     assert job_info.Plugin == "CommandLine"
     assert job_info.Frames == "1001-1010x2"
+    assert job_info.ChunkSize == 1
     assert job_info.Name == "lighting.katana - beauty [RENDER]"
     assert job_info.BatchName == "lighting.katana"
 
@@ -187,6 +188,13 @@ def test_job_info_preserves_collected_frames(monkeypatch, tmp_path) -> None:
     plugin.get_job_info(job_info)
 
     assert job_info.Frames == "1001-1020x4"
+    assert job_info.ChunkSize == 1
+    for selection, expected in (("1001,1005", 1), ("1001-1010", 5), ("1-10x1", 5)):
+        job_info.Frames = selection
+        job_info.ChunkSize = 5
+        plugin.get_job_info(job_info)
+        assert job_info.Frames == selection
+        assert job_info.ChunkSize == expected
 
 
 def test_image_payload_uses_imagewrite_and_image_job_label(

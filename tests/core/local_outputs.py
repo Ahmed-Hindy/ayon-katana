@@ -21,6 +21,7 @@ from unittest.mock import patch
 import pyblish.api
 import PyOpenColorIO as ocio
 from ayon_core.pipeline import PublishError
+from ayon_core.pipeline.publish import PublishValidationError
 
 # ruff: noqa: E402 -- Katana must be present before importing the host addon.
 sys.modules["Katana"] = SimpleNamespace(
@@ -38,6 +39,7 @@ from ayon_katana.plugins.publish.collect_render_frame_range import (
 )
 from ayon_katana.plugins.publish.collect_render_settings import CollectRenderSettings
 from ayon_katana.plugins.publish.collect_render_task_handles import CollectAssetHandles
+from ayon_katana.plugins.publish.validate_output_target import ValidateOutputTarget
 
 
 class Anatomy:
@@ -248,6 +250,54 @@ class LocalOutputs(unittest.TestCase):
             self.assertEqual(
                 data["publish_attributes"], source.data["publish_attributes"]
             )
+
+    def test_existing_frames_preflight(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "image.exr"
+            path.touch()
+            for kind in ("image", "render"):
+                source = self.source(kind)
+                source.data["farm"] = False
+                source.data["expectedFiles"] = [
+                    {"beauty": [str(path)], "depth": [str(path) + ".missing"]}
+                ]
+                validator = ValidateOutputTarget()
+                validator.process(source)
+                source.data["creator_attributes"]["render_target"] = "local_no_render"
+                with self.assertRaises(PublishValidationError) as caught:
+                    validator.process(source)
+                self.assertIn("beauty", caught.exception.detail)
+                self.assertIn("depth", caught.exception.detail)
+            path.write_bytes(b"decode is checked during extraction")
+            source.data["expectedFiles"] = [{"": [str(path)]}]
+            validator.process(source)
+
+    def test_farm_requires_active_matching_submitter(self):
+        class Submitter(pyblish.api.InstancePlugin):
+            katana_farm_submitter = True
+            families = ["katana.render"]
+            targets = ["default"]
+
+        source = self.source("render")
+        source.data["farm"] = True
+        plugins = []
+        self.context.data["create_context"] = SimpleNamespace(publish_plugins=plugins)
+        validator = ValidateOutputTarget()
+        with self.assertRaises(PublishValidationError):
+            validator.process(source)
+        plugins.append(Submitter)
+        validator.process(source)
+        for attr, value in (
+            ("active", False),
+            ("enabled", False),
+            ("families", ["katana.image"]),
+            ("targets", ["other_target"]),
+        ):
+            with (
+                patch.object(Submitter, attr, value, create=True),
+                self.assertRaises(PublishValidationError),
+            ):
+                validator.process(source)
 
     def test_farm_skips_local_split(self):
         source = self.source("render")

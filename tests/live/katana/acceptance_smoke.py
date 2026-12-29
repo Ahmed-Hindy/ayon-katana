@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import os
 import runpy
+import shutil
+import tempfile
 import traceback
 import types
 from pathlib import Path
@@ -395,11 +397,79 @@ def exercise_deadline_metadata(result: dict) -> None:
     assert job_info.Plugin == "CommandLine"
     assert job_info.Frames == "1001-1002x1"
     assert "[RENDER]" in job_info.Name
+    fake_instance.data.update(frameEndHandle=1005, byFrameStep=2)
+    job_info.Frames = ""
+    job_info.ChunkSize = 3
+    plugin.get_job_info(job_info)
+    assert job_info.Frames == "1001-1005x2"
+    assert job_info.ChunkSize == 1
     result["checks"].append("Deadline Katana executable/job/plugin metadata")
     result["coverage_gaps"].append(
         "Deadline transport submission is intentionally not performed by "
         "live acceptance."
     )
+
+
+def exercise_usd_staging(result: dict) -> None:
+    """Reopen a renamed layer pair after disposable staging disappears."""
+    from ayon_core.lib.path_templates import StringTemplate
+    from ayon_core.settings import get_project_settings
+    from pxr import Usd
+
+    from ayon_katana.api.usd_publish import (
+        build_publish_path_map,
+        rewrite_staged_usd_layer,
+    )
+    from ayon_katana.plugins.publish.finalize_usd_publish import FinalizeUsdPublish
+
+    context = pyblish.api.Context()
+    render_item = context.create_instance("render")
+    render_item.data.update(
+        families=["render.local.katana"],
+        representations=[dict(name="exr", ext="exr", files=["a.exr", "b.exr"])],
+    )
+    FinalizeUsdPublish().process(context)
+    root = Path(tempfile.mkdtemp(dir=OUT))
+    staging = root / "stage"
+    staging.mkdir()
+    template = StringTemplate(root.as_posix() + "/published_{product}.{ext}")
+    project = os.environ["AYON_PROJECT_NAME"]
+    context.data.update(
+        projectName=project,
+        project_settings=get_project_settings(project),
+        hostName="katana",
+        anatomy=types.SimpleNamespace(
+            get_template_item=lambda **kw: {"path": template}
+        ),
+    )
+    child = staging / "child.usda"
+    child.write_text('#usda 1.0\ndef Xform "Child" {}\n', encoding="utf-8")
+    layer = staging / "main.usda"
+    layer.write_text("#usda 1.0\n( subLayers = [@child.usda@] )\n", encoding="utf-8")
+    try:
+        rewrite_staged_usd_layer(layer, publish_mapping={})
+    except ValueError as exc:
+        assert "Unmapped staged" in str(exc)
+    else:
+        raise AssertionError("Unmapped staging dependency was accepted")
+    for file in (layer, child):
+        item = context.create_instance(file.stem)
+        item.data.update(
+            families=["katana.usd"],
+            productType="usd",
+            version=1,
+            anatomyData={"product": file.stem},
+            stagingDir=str(staging),
+            representations=[dict(name="usd", ext="usda", files=file.name)],
+        )
+    mapping = build_publish_path_map(context)
+    rewrite_staged_usd_layer(layer, publish_mapping=mapping)
+    for source, destination in mapping.items():
+        shutil.copyfile(source, destination)
+    staging.rename(root / "retired")
+    published = Usd.Stage.Open((root / "published_main.usda").as_posix())
+    assert published.GetPrimAtPath("/Child")
+    result["checks"].append("USD dependencies survive staging cleanup and renaming")
 
 
 def exercise_publish_discovery(result: dict) -> None:
@@ -412,6 +482,7 @@ def exercise_publish_discovery(result: dict) -> None:
         "ExtractNodegraph",
         "ExtractUsdLayer",
         "ValidateImage",
+        "ValidateOutputTarget",
         "ValidateNodegraph",
         "ValidateUsdLayer",
     }
@@ -444,6 +515,7 @@ def main() -> None:
         exercise_nodegraph_roundtrip(host, result)
         exercise_workfile_builder_and_inventory(result)
         exercise_builder_trigger(result)
+        exercise_usd_staging(result)
         exercise_deadline_metadata(result)
 
         result["observations"]["renderers"] = render.get_registered_renderers()

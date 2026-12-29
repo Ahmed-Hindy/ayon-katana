@@ -20,16 +20,17 @@ class ExtractLocalRender(plugin.KatanaExtractorPlugin):
 
     def process(self, instance):
         """Run Katana in batch mode and verify expected files."""
-        if instance.data.get("farm"):
+        if instance.data["farm"]:
             self.log.debug("Katana output is configured for farm processing.")
             return
 
-        render_target = (instance.data.get("creator_attributes") or {}).get(
-            "render_target",
-            "farm",
-        )
-        expected_files = self._expected_files(instance)
-        if render_target == "local_no_render":
+        expected_files = [
+            Path(filename)
+            for files in instance.data["expectedFiles"][0].values()
+            for filename in files
+        ]
+        attributes = instance.data.get("creator_attributes") or {}
+        if attributes.get("render_target") == "local_no_render":
             self._validate_output_files(
                 expected_files,
                 failure_message=(
@@ -43,13 +44,10 @@ class ExtractLocalRender(plugin.KatanaExtractorPlugin):
                 len(expected_files),
             )
             return
-        if render_target != "local":
-            self.log.debug("Katana output target is not local; skipping extraction.")
-            return
 
         try:
             scene_path = workio.validate_workfile_path(
-                instance.context.data.get("currentFile", ""),
+                instance.context.data["currentFile"],
                 require_exists=True,
             )
         except ValueError as exc:
@@ -57,14 +55,12 @@ class ExtractLocalRender(plugin.KatanaExtractorPlugin):
                 f"Katana local render has no valid scene: {exc}"
             ) from exc
 
-        render_node = instance.data.get("render_node")
-        if not render_node:
-            raise PublishError(
-                "Katana local output has no collected Render or ImageWrite node."
-            )
+        render_node = instance.data["render_node"]
 
+        previous = {}
         for filepath in expected_files:
             filepath.parent.mkdir(parents=True, exist_ok=True)
+            previous[filepath] = self._file_signature(filepath)
 
         executable = render.get_katana_executable()
         frame_start = int(instance.data["frameStartHandle"])
@@ -111,10 +107,30 @@ class ExtractLocalRender(plugin.KatanaExtractorPlugin):
 
         self._validate_output_files(
             expected_files,
+            previous=previous,
             failure_message=(
                 "Katana local render did not produce all expected output files."
             ),
             logger=self.log,
+        )
+
+    @staticmethod
+    def _file_signature(filepath):
+        """Detect in-place writes and replacements without removing old frames."""
+        try:
+            stat = filepath.stat()
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise PublishError(
+                f"Cannot inspect Katana output {filepath}: {exc}"
+            ) from exc
+        return (
+            stat.st_dev,
+            stat.st_ino,
+            stat.st_size,
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
         )
 
     @classmethod
@@ -123,12 +139,18 @@ class ExtractLocalRender(plugin.KatanaExtractorPlugin):
         filepaths,
         *,
         failure_message: str,
+        previous=None,
         logger=None,
     ) -> None:
         invalid_files = []
         for filepath in filepaths:
             if not filepath.is_file():
                 invalid_files.append((filepath, "missing"))
+                continue
+            if previous is not None and previous[filepath] == cls._file_signature(
+                filepath
+            ):
+                invalid_files.append((filepath, "unchanged since before rendering"))
                 continue
             try:
                 with filepath.open("rb") as stream:
@@ -184,19 +206,3 @@ class ExtractLocalRender(plugin.KatanaExtractorPlugin):
         return ",".join(
             str(frame) for frame in range(frame_start, frame_end + 1, frame_step)
         )
-
-    @staticmethod
-    def _expected_files(instance):
-        expected_files = instance.data.get("expectedFiles") or []
-        if not expected_files:
-            raise PublishError("Katana local output has no expected output files.")
-
-        output = []
-        for filepaths in expected_files[0].values():
-            if isinstance(filepaths, str):
-                output.append(Path(filepaths))
-            else:
-                output.extend(Path(filepath) for filepath in filepaths)
-        if not output:
-            raise PublishError("Katana local output has no expected output files.")
-        return output

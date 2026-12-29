@@ -509,6 +509,7 @@ def _install_publish_runtime(monkeypatch, node_map, image_module) -> None:
         colorspace=types.SimpleNamespace(
             ARenderProduct=RenderProducts,
             get_ocio_config_path=lambda: "G:/ocio/config.ocio",
+            get_ocio_config_colorspaces=lambda path: {"roles": {}},
         ),
         compat=types.SimpleNamespace(get_node=node_map.get),
         image=image_module,

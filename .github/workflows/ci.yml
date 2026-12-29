@@ -65,7 +65,9 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}/ayon-core/client:${{ github.workspace }}/client
           QT_QPA_PLATFORM: offscreen
-        run: uv run --project ayon-core --no-sync python tests/core/local_outputs.py -v
+        run: >-
+          uv run --project ayon-core --no-sync --with opencolorio==2.5.2
+          python tests/core/local_outputs.py -v
 
   addon-package:
     name: AYON addon package (${{ matrix.os }})

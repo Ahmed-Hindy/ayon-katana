@@ -51,19 +51,31 @@ class CollectImage(plugin.KatanaInstancePlugin):
         if render_target not in {"local", "farm", "local_no_render"}:
             raise RuntimeError(f"Unsupported Katana image target: {render_target!r}.")
         review = bool(creator_attributes.get("review", False))
-        render_products = colorspace.ARenderProduct(
-            [""],
-            settings["colorspace"],
-        )
+        explicit_space = settings["colorspace"]
+        try:
+            config_path = colorspace.get_ocio_config_path()
+        except FileNotFoundError as exc:
+            raise PublishError(f"ImageWrite {node_name!r}: {exc}") from exc
+
+        if explicit_space:
+            if not config_path:
+                raise PublishError(
+                    f"ImageWrite {node_name!r} uses {explicit_space!r} "
+                    "without an OCIO config. Set OCIO to the project config "
+                    "before publishing."
+                )
+            # Explicit spaces bypass the scene-linear lookup in ARenderProduct.
+            try:
+                colorspace.get_ocio_config_colorspaces(config_path)
+            except Exception as exc:
+                raise PublishError(
+                    f"ImageWrite {node_name!r} cannot read OCIO config "
+                    f"{config_path}. Check the project OCIO setting.",
+                    detail=str(exc),
+                ) from exc
+
+        render_products = colorspace.ARenderProduct([""], explicit_space)
         effective_colorspace = render_products.layer_data.products[0].colorspace
-        # An explicit ImageWrite space does not require a scene-linear role.
-        config_path = colorspace.get_ocio_config_path()
-        if effective_colorspace and not config_path:
-            raise PublishError(
-                f"ImageWrite {node_name!r} uses {effective_colorspace!r} "
-                "without an OCIO config. Set OCIO to the project config "
-                "before publishing."
-            )
         instance.data["colorspaceConfig"] = config_path
 
         instance.data.update(

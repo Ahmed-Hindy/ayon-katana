@@ -4,7 +4,8 @@ Run from the addon root with a prepared sibling ayon-core checkout in PowerShell
 
     $env:PYTHONPATH = "$PWD/client;$PWD/../ayon-core/client"
     $test = "tests/core/local_outputs.py"
-    uv --system-certs run --project ../ayon-core --no-sync python $test
+    uv --system-certs run --project ../ayon-core --no-sync `
+        --with opencolorio==2.5.2 python $test
 
 CI runs this separately from pytest so the offline suite needs no Core SDK.
 """
@@ -12,11 +13,13 @@ CI runs this separately from pytest so the offline suite needs no Core SDK.
 import os
 import sys
 import unittest
-from tempfile import NamedTemporaryFile
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pyblish.api
+import PyOpenColorIO as ocio
 from ayon_core.pipeline import PublishError
 
 # ruff: noqa: E402 -- Katana must be present before importing the host addon.
@@ -164,13 +167,30 @@ class LocalOutputs(unittest.TestCase):
             self.image("ACEScg")
 
     def test_explicit_color_with_config(self):
-        # An explicit ImageWrite space doesn't need a scene-linear lookup.
-        with NamedTemporaryFile(suffix=".ocio") as config:
-            os.environ["OCIO"] = config.name
+        """An explicit space works without a scene_linear role."""
+        with TemporaryDirectory() as directory:
+            config = Path(directory) / "valid.ocio"
+            profile = ocio.Config.CreateRaw()
+            profile.addColorSpace(ocio.ColorSpace(name="ACEScg"))
+            profile.validate()
+            self.assertFalse(profile.hasRole("scene_linear"))
+            config.write_text(profile.serialize(), encoding="utf-8")
+            os.environ["OCIO"] = str(config)
             data = self.image("ACEScg")
             color = data["representations"][0]["colorspaceData"]
             self.assertEqual(color["colorspace"], "ACEScg")
-            self.assertEqual(color["config"]["path"], config.name)
+            self.assertEqual(color["config"]["path"], str(config))
+
+    def test_explicit_color_rejects_invalid_config(self):
+        with TemporaryDirectory() as directory:
+            for name, content in (("empty", ""), ("malformed", "invalid ocio")):
+                with self.subTest(name=name):
+                    config = Path(directory) / f"{name}.ocio"
+                    config.write_text(content, encoding="utf-8")
+                    os.environ["OCIO"] = str(config)
+                    with self.assertRaisesRegex(PublishError, "Output.*OCIO") as error:
+                        self.image("ACEScg")
+                    self.assertIn(str(config), str(error.exception))
 
     def test_render_handles(self):
         self.check_render(True)

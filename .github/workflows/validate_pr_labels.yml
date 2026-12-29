@@ -4,9 +4,14 @@ on:
   pull_request:
     types:
       - opened
+      - synchronize
       - edited
       - labeled
       - unlabeled
+
+permissions:
+  contents: read
+  pull-requests: read
 
 jobs:
   validate-type-label:
@@ -16,4 +21,4 @@ jobs:
       pull_request_number: ${{ github.event.pull_request.number }}
       query_prefix: "type: "
     secrets:
-      token: ${{ secrets.YNPUT_BOT_TOKEN }}
+      token: ${{ secrets.GITHUB_TOKEN }}

@@ -18,7 +18,7 @@ class ValidateOutputTarget(plugin.KatanaInstancePlugin):
 
     def process(self, instance):
         """Validate the collected target without launching a batch."""
-        if instance.data.get("farm"):
+        if instance.data["farm"]:
             self._validate_farm(instance)
             return
         attributes = instance.data.get("creator_attributes") or {}
@@ -26,26 +26,21 @@ class ValidateOutputTarget(plugin.KatanaInstancePlugin):
             return
 
         problems = []
-        count = 0
-        for group in instance.data.get("expectedFiles") or []:
-            for aov, files in group.items():
-                missing = []
-                for filename in [files] if isinstance(files, str) else files:
-                    count += 1
-                    path = Path(filename)
-                    try:
-                        if path.is_file() and path.stat().st_size:
-                            continue
-                    except OSError:
-                        pass
-                    missing.append(str(path))
-                if missing:
-                    problems.append(
-                        f"{aov or 'Output'} ({len(missing)} invalid)\n"
-                        + "\n".join(missing[:5])
-                    )
-        if not count:
-            raise PublishValidationError("No existing Katana frames were collected.")
+        for aov, files in instance.data["expectedFiles"][0].items():
+            missing = []
+            for filename in files:
+                path = Path(filename)
+                try:
+                    if path.is_file() and path.stat().st_size:
+                        continue
+                except OSError:
+                    pass
+                missing.append(filename)
+            if missing:
+                problems.append(
+                    f"{aov or 'Output'} ({len(missing)} invalid)\n"
+                    + "\n".join(missing[:5])
+                )
         if problems:
             raise PublishValidationError(
                 "Existing Katana frames are missing, empty or inaccessible.",
@@ -65,8 +60,7 @@ class ValidateOutputTarget(plugin.KatanaInstancePlugin):
 
         targets = [*pyblish.logic.registered_targets(), "default"]
         candidates = pyblish.logic.plugins_by_targets(plugins, targets)
-        families = [instance.data.get("family"), *instance.data["families"]]
-        for submitter in pyblish.logic.plugins_by_families(candidates, families):
+        for submitter in pyblish.logic.plugins_by_instance(candidates, instance):
             if (
                 getattr(submitter, "katana_farm_submitter", False)
                 and submitter.active

@@ -201,62 +201,41 @@ def _rewrite_asset_path(
             f"Anonymous USD composition dependency is unsupported: {authored}"
         )
 
-    remap = {_mapping_key(key): value for key, value in (asset_remap or {}).items()}
     authored_key = _mapping_key(filesystem_part)
-    if authored_key in remap:
-        return _merge_format_args(_usd_path(remap[authored_key]), authored)
+    if authored_key in asset_remap:
+        return _merge_format_args(asset_remap[authored_key], authored)
 
-    mapped = publish_mapping.get(authored_key)
+    path = Path(filesystem_part)
+    resolved = staged_layer_path.parent / path
+    mapped = publish_mapping.get(authored_key) or publish_mapping.get(
+        _mapping_key(resolved)
+    )
     if mapped:
         return _merge_format_args(mapped, authored)
-
-    if not Path(filesystem_part).is_absolute():
-        staged_resolution = os.path.normpath(
-            str(staged_layer_path.parent / filesystem_part)
-        )
-        mapped = publish_mapping.get(_mapping_key(staged_resolution))
-        if mapped:
-            return _merge_format_args(mapped, authored)
-
     if not _is_composition_path(authored):
         return authored
 
-    def external_path(path: Path) -> str:
-        """Never leave a composition arc pointing into disposable staging."""
-        resolved_path = path.resolve()
-        if any(resolved_path.is_relative_to(root) for root in temporary_dirs):
-            raise ValueError(f"Unmapped staged USD composition dependency: {authored}")
-        return _merge_format_args(_usd_path(path), authored)
+    if not path.is_absolute():
+        candidates = source_anchors.get(authored_key, set())
+        if len(candidates) > 1:
+            formatted = ", ".join(sorted(candidates))
+            raise ValueError(
+                f"USD composition dependency {authored!r} is ambiguous: {formatted}"
+            )
+        if candidates:
+            resolved = Path(next(iter(candidates)))
+            mapped = publish_mapping.get(_mapping_key(resolved))
+            if mapped:
+                return _merge_format_args(mapped, authored)
+        else:
+            resolved = resolved.resolve()
 
-    if Path(filesystem_part).is_absolute():
-        if not Path(filesystem_part).is_file():
-            raise ValueError(f"USD composition dependency does not exist: {authored}")
-        return external_path(Path(filesystem_part))
-
-    candidates = source_anchors.get(authored_key, set())
-    if len(candidates) > 1:
-        formatted = ", ".join(sorted(candidates))
-        raise ValueError(
-            f"USD composition dependency {authored!r} is ambiguous: {formatted}"
-        )
-    if candidates:
-        resolved = next(iter(candidates))
-        mapped = publish_mapping.get(_mapping_key(resolved))
-        if mapped:
-            return _merge_format_args(mapped, authored)
-        if Path(resolved).is_file():
-            return external_path(Path(resolved))
-        raise ValueError(
-            "USD composition dependency cannot be resolved on disk: "
-            f"{authored} -> {resolved}"
-        )
-
-    staged_resolution = staged_layer_path.parent / filesystem_part
-    if staged_resolution.is_file():
-        return external_path(staged_resolution.resolve())
-    raise ValueError(
-        f"Unable to resolve relative USD composition dependency: {authored}"
-    )
+    if not resolved.is_file():
+        raise ValueError(f"USD composition dependency does not exist: {authored}")
+    real_path = resolved.resolve()
+    if any(real_path.is_relative_to(root) for root in temporary_dirs):
+        raise ValueError(f"Unmapped staged USD composition dependency: {authored}")
+    return _merge_format_args(_usd_path(resolved), authored)
 
 
 def rewrite_staged_usd_layer(
@@ -277,6 +256,10 @@ def rewrite_staged_usd_layer(
     if source_layer is None:
         raise ValueError(f"Failed to open staged USD layer: {staged_path}")
 
+    remap = {
+        _mapping_key(key): _usd_path(value)
+        for key, value in (asset_remap or {}).items()
+    }
     source_anchors = build_source_composition_anchors(source_stage)
     copied_layer = Sdf.Layer.CreateAnonymous(f"ayon_finalize_{staged_path.name}")
     copied_layer.TransferContent(source_layer)
@@ -287,7 +270,7 @@ def rewrite_staged_usd_layer(
             str(authored),
             staged_layer_path=staged_path,
             publish_mapping=publish_mapping,
-            asset_remap=asset_remap or {},
+            asset_remap=remap,
             source_anchors=source_anchors,
             temporary_dirs=temporary_dirs,
         )

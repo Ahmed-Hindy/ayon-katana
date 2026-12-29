@@ -238,8 +238,9 @@ class LocalOutputs(unittest.TestCase):
             path.touch()
             for kind in ("image", "render"):
                 source = self.source(kind)
+                source.data["farm"] = False
                 source.data["expectedFiles"] = [
-                    {"beauty": str(path), "depth": [str(path) + ".missing"]}
+                    {"beauty": [str(path)], "depth": [str(path) + ".missing"]}
                 ]
                 validator = ValidateOutputTarget()
                 validator.process(source)
@@ -249,7 +250,7 @@ class LocalOutputs(unittest.TestCase):
                 self.assertIn("beauty", caught.exception.detail)
                 self.assertIn("depth", caught.exception.detail)
             path.write_bytes(b"decode is checked during extraction")
-            source.data["expectedFiles"] = [{"": str(path)}]
+            source.data["expectedFiles"] = [{"": [str(path)]}]
             validator.process(source)
 
     def test_farm_requires_active_matching_submitter(self):

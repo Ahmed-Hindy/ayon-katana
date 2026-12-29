@@ -24,34 +24,20 @@ class KatanaCreatorBase:
 
     @staticmethod
     def cache_instance_data(shared_data):
-        """Cache instances for Creators to shared data.
-
-        Create ``katana_cached_instances`` when needed in shared data and fill
-        it with all collected node-backed instances under their respective
-        creator identifiers.
-
-        Args:
-            shared_data (dict): Shared collection data.
-
-        Returns:
-            (dict): Shared collection data.
-        """
-        if shared_data.get("katana_cached_instances") is None:
+        """Index persisted markers once per collection, across all creators."""
+        key = "katana_cached_instances"
+        if key not in shared_data:
             cache = defaultdict(list)
             owners = defaultdict(list)
-            for node, instance_data in instances.iter_instances():
-                creator_identifier = instance_data.get("creator_identifier")
-                if creator_identifier:
-                    cache[creator_identifier].append((node, instance_data))
-                    instance_id = instance_data.get("instance_id")
-                    if instance_id:
-                        owners[instance_id].append(node.getName())
-            shared_data["katana_cached_instances"] = cache
-            shared_data["katana_duplicate_ids"] = {
-                key: names for key, names in owners.items() if len(names) > 1
-            }
-
-        return shared_data
+            for node, data in instances.iter_instances():
+                creator = data.get("creator_identifier")
+                if not creator:
+                    continue
+                cache[creator].append((node, data))
+                if instance_id := data.get("instance_id"):
+                    owners[instance_id].append(node.getName())
+            shared_data[key] = cache, owners
+        return shared_data[key]
 
     @staticmethod
     def create_instance_node(node_type, node_name, parent=None):
@@ -132,14 +118,12 @@ class KatanaCreator(Creator, KatanaCreatorBase):
 
     def collect_instances(self):
         """Collect persisted node-backed instances into the create context."""
-        self.cache_instance_data(self.collection_shared_data)
-        cached_instances = self.collection_shared_data["katana_cached_instances"]
-        duplicates = self.collection_shared_data["katana_duplicate_ids"]
+        cached_instances, owners = self.cache_instance_data(self.collection_shared_data)
         conflicts = {}
         for node, data in cached_instances.get(self.identifier, []):
             instance_id = data.get("instance_id")
-            if instance_id in duplicates:
-                conflicts[instance_id] = duplicates[instance_id]
+            if instance_id and len(owners[instance_id]) > 1:
+                conflicts[instance_id] = owners[instance_id]
                 continue
             instance_data = dict(self.prepare_collected_instance_data(data))
             instance_data["instance_node"] = node.getName()
@@ -193,12 +177,12 @@ class KatanaCreator(Creator, KatanaCreatorBase):
                 name = instance_node.getName()
                 if NodegraphAPI.GetNode(name) is instance_node:
                     try:
-                        deleted = instance_node.delete()
-                    except Exception as exc:
+                        instance_node.delete()
+                    except RuntimeError as exc:
                         raise CreatorError(
                             f"Could not delete Katana instance {name!r}: {exc}"
                         ) from exc
-                    if deleted is False or NodegraphAPI.GetNode(name) is instance_node:
+                    if NodegraphAPI.GetNode(name) is instance_node:
                         raise CreatorError(
                             f"Katana did not delete instance {name!r}. "
                             "Check the node lock and try again."

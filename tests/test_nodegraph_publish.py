@@ -296,7 +296,9 @@ def _load_validator(monkeypatch, node_map, outer_container=None):
         {
             "compat": types.SimpleNamespace(
                 get_node=node_map.get,
-                get_groups=node_map.values,
+                get_groups=lambda: [
+                    node for node in node_map.values() if node.getType() == "Group"
+                ],
                 get_output_ports=lambda node: node.getOutputPorts(),
                 is_descendant=is_descendant,
             ),
@@ -324,7 +326,7 @@ def _load_validator(monkeypatch, node_map, outer_container=None):
     ("source", "instance_name", "match"),
     [
         (None, None, "no longer exists"),
-        (FakeNode("Wrong", "UsdIn"), None, "remain a Group"),
+        (FakeNode("Wrong", "UsdIn"), None, "no longer exists"),
         (FakeNode("NoOutput", output=False), None, "at least one output port"),
     ],
 )

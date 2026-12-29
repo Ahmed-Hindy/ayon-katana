@@ -32,11 +32,6 @@ class ValidateNodegraph(
                 str(exc),
                 title="Node graph source missing",
             ) from exc
-        if source_node.getType() != "Group":
-            raise PublishValidationError(
-                "Node graph source must remain a Group node.",
-                title="Node graph source invalid",
-            )
         if containers.parse_container(source_node) is not None:
             raise PublishValidationError(
                 "Node graph source cannot be an outer AYON container.",

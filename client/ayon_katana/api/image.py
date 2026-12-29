@@ -86,7 +86,11 @@ def configure_image_write(
         str(colorspace or ""), 0.0
     )
     _get_parameter(node, "singleFrame").setValue(int(bool(single_frame)), 0.0)
-    _get_parameter(node, "frame").setValue(int(frame), 0.0)
+    if single_frame:
+        # Katana's default globals.inTime expression overrides a literal value.
+        frame_parameter = _get_parameter(node, "frame")
+        frame_parameter.setExpressionFlag(False)
+        frame_parameter.setValue(int(frame), 0.0)
 
 
 def read_image_write_settings(node: Any) -> dict[str, Any]:

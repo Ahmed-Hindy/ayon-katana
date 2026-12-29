@@ -22,6 +22,11 @@ class CollectRenderFrameRange(plugin.KatanaInstancePlugin):
         frame_range = render.get_render_frame_range(render_node)
         instance.data.update(
             {
+                # Use the native range even if task handle collection is disabled.
+                "frameStart": frame_range.start,
+                "frameEnd": frame_range.end,
+                "handleStart": 0,
+                "handleEnd": 0,
                 "frameStartHandle": frame_range.start,
                 "frameEndHandle": frame_range.end,
                 "byFrameStep": frame_range.step,

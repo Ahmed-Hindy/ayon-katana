@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pyblish.api
+from ayon_core.pipeline import PublishError
 
-from ayon_katana.api import colorspace, compat, lib, plugin, render
+from ayon_katana.api import colorspace, compat, plugin, render
 from ayon_katana.api.image import (
     expand_image_output_pattern,
     read_image_write_settings,
@@ -50,14 +51,32 @@ class CollectImage(plugin.KatanaInstancePlugin):
         if render_target not in {"local", "farm", "local_no_render"}:
             raise RuntimeError(f"Unsupported Katana image target: {render_target!r}.")
         review = bool(creator_attributes.get("review", False))
-        render_products = colorspace.ARenderProduct(
-            [""],
-            settings["colorspace"],
-        )
+        explicit_space = settings["colorspace"]
+        try:
+            config_path = colorspace.get_ocio_config_path()
+        except FileNotFoundError as exc:
+            raise PublishError(f"ImageWrite {node_name!r}: {exc}") from exc
+
+        if explicit_space:
+            if not config_path:
+                raise PublishError(
+                    f"ImageWrite {node_name!r} uses {explicit_space!r} "
+                    "without an OCIO config. Set OCIO to the project config "
+                    "before publishing."
+                )
+            # Explicit spaces bypass the scene-linear lookup in ARenderProduct.
+            try:
+                colorspace.get_ocio_config_colorspaces(config_path)
+            except Exception as exc:
+                raise PublishError(
+                    f"ImageWrite {node_name!r} cannot read OCIO config "
+                    f"{config_path}. Check the project OCIO setting.",
+                    detail=str(exc),
+                ) from exc
+
+        render_products = colorspace.ARenderProduct([""], explicit_space)
         effective_colorspace = render_products.layer_data.products[0].colorspace
-        color_data = lib.get_color_management_preferences() or {}
-        if color_data:
-            instance.data["colorspaceConfig"] = color_data["config"]
+        instance.data["colorspaceConfig"] = config_path
 
         instance.data.update(
             {
@@ -66,6 +85,10 @@ class CollectImage(plugin.KatanaInstancePlugin):
                 "imageFileFormat": settings["file_format"],
                 "imageOutputColorspace": settings["colorspace"],
                 "imageSingleFrame": settings["single_frame"],
+                "frameStart": frame_start,
+                "frameEnd": frame_end,
+                "handleStart": 0,
+                "handleEnd": 0,
                 "frameStartHandle": frame_start,
                 "frameEndHandle": frame_end,
                 "byFrameStep": frame_step,

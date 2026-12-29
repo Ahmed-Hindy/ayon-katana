@@ -18,24 +18,25 @@ class CollectLocalRenderInstances(plugin.KatanaInstancePlugin):
 
     def process(self, instance):
         """Create integration instances from local outputs."""
-        if instance.data.get("farm"):
-            self.log.debug("Katana output is configured for farm processing.")
+        if instance.data["farm"]:
             return
-
-        expected_files = instance.data.get("expectedFiles") or []
-        if not expected_files or not expected_files[0]:
-            raise RuntimeError("Local output has no expected files.")
 
         skeleton = create_skeleton_instance(
             instance,
             families_transfer=[],
             instance_transfer={},
         )
+        # Core defaults the skeleton to render. Restore ImageWrite identity
+        # before Core selects a naming template and creates the representations.
+        is_image = instance.data["productBaseType"] == "image"
+        if is_image:
+            skeleton["productBaseType"] = "image"
+            skeleton["productType"] = instance.data["productType"]
         for key in ("creator_attributes", "publish_attributes"):
             if key in instance.data:
                 skeleton[key] = instance.data[key]
 
-        review = bool((instance.data.get("creator_attributes") or {}).get("review"))
+        review = instance.data.get("creator_attributes", {}).get("review", False)
         aov_instances = create_instances_for_aov(
             instance=instance,
             skeleton=skeleton,
@@ -44,14 +45,10 @@ class CollectLocalRenderInstances(plugin.KatanaInstancePlugin):
             do_not_add_review=True,
         )
 
-        source_families = set(instance.data.get("families") or [])
-        is_image = bool({"image", "katana.image"} & source_families)
         context = instance.context
         anatomy = context.data["anatomy"]
         for instance_data in aov_instances:
-            is_review = (
-                review and instance_data["productName"] == skeleton["productName"]
-            )
+            is_review = review and instance_data["aov"] == ""
             for representation in instance_data["representations"]:
                 representation["stagingDir"] = anatomy.fill_root(
                     representation["stagingDir"]
